@@ -17,55 +17,75 @@
 
 > The 28-endpoint REST API, FastAPI, and ETL pipeline were built collaboratively by the whole team.
 
+## Live demo
+
+- **Web Application (Streamlit + AI Assistant):** https://cartracking-web-ggyctp2uqq-ue.a.run.app
+- **REST API & Swagger Docs:** https://cartracking-api-ggyctp2uqq-ue.a.run.app/docs
+- **Deployment Guide:** [deploy.md](deploy.md) *(Google Cloud Always Free + Cloud Run)*
+
+```mermaid
+flowchart LR
+    User["User Browser"] -->|HTTPS / WebSockets| Web["Cloud Run: cartracking-web (Streamlit, min=0, max=2)"]
+    Web -->|HTTPS REST| Api["Cloud Run: cartracking-api (FastAPI, min=0, max=2)"]
+    Web -->|Tool Calling + Rate Limit| Gemini["Gemini API (gemini-2.5-flash)"]
+    Api -->|Direct VPC Egress 10.10.0.0/24| VM["GCE e2-micro Always Free: PostGIS 17-3.5 (No Public IP)"]
+    SM["Secret Manager (db-password, gemini-api-key)"] -.->|Least-Privilege IAM| Api
+    SM -.->|Least-Privilege IAM| Web
+    AR["Artifact Registry (us-east1, <= 0.5 GB)"] -.->|Container Images| Web
+    AR -.->|Container Images| Api
+    ETL["Admin / ETL Pipeline"] -->|IAP SSH Tunnel 35.235.240.0/20| VM
+```
+
 ## Environment setup
 
-Copy `.env.example` to `.env` and fill in values. Required for Docker Compose, local runs, ETL (Render), and the AI Assistant (`CURSOR_API_KEY`).
+Copy `.env.example` to `.env` and fill in values. Required for Docker Compose, local runs, ETL, and the AI Assistant (`GEMINI_API_KEY`).
 
 ## AI Assistant
 
-In-app chat ( **AI Assistant** page) that answers fleet questions using live API data.
+In-app chat (**AI Assistant** page) that answers fleet questions using live API data via Gemini function calling.
 
 ### Features
 - Natural-language queries about vehicles, trips, pings, parking areas, road segments, and statistics.
-- Answers only Car Tracking project topics; refuses out-of-scope questions.
-- Keeps conversation context via the agent (`Agent.resume`) until **Clear conversation** is clicked in the sidebar.
+- Answers only Car Tracking project topics; refuses out-of-scope questions before calling the model.
+- Protected with per-session message/cooldown limits and per-container minute/day rate limits for the public demo.
 
 ### Configuration (`.env`)
 | Variable | Description |
 |----------|-------------|
-| `CURSOR_API_KEY` | Cursor API key (required to use the assistant) |
-| `CURSOR_AGENT_RUNTIME` | `local` (default) or `cloud` |
-| `API_BASE_URL` | Internal API URL (Docker/local) |
-| `PUBLIC_API_BASE_URL` | Public API URL (Render) for cloud runtime |
+| `AI_ASSISTANT_ENABLED` | `true` (default) or `false` to disable the assistant |
+| `GEMINI_API_KEY` | Gemini API key (required when enabled) |
+| `GEMINI_MODEL` | Model name (default `gemini-2.5-flash`) |
+| `API_BASE_URL` | Internal or Cloud Run API URL |
+| `PUBLIC_API_BASE_URL` | Optional public API URL override for tools |
+| `AI_RATE_LIMIT_PER_MIN` | Max global requests/min per container (default `10`) |
+| `AI_RATE_LIMIT_PER_DAY` | Max global requests/day per container (default `200`) |
+| `AI_MAX_MESSAGES_PER_SESSION` | Max user turns per session (default `15`) |
 
-In Docker Compose, the `web` service receives `CURSOR_API_KEY` and `CURSOR_AGENT_RUNTIME` from `.env`.
+In Docker Compose, the `web` service receives `GEMINI_API_KEY`, `GEMINI_MODEL`, and `AI_ASSISTANT_ENABLED` from `.env`.
 
 ### Architecture
-- **`web_application/pages/7_AI_Assistant.py`** — Streamlit chat UI (login required).
-- **`web_application/services/ai_client.py`** — Cursor SDK agent orchestration (`composer-2.5`), scope validation, and prompts.
-- **`web_application/services/fleet_mcp_server.py`** — Stdio MCP server exposing REST API tools.
-- **`web_application/services/fleet_tools.py`** — GET request execution against the API.
+- **`web_application/pages/7_AI_Assistant.py`** — Streamlit chat UI (login required, session limits & cooldown).
+- **`web_application/services/ai_client.py`** — Gemini (`google-genai`) function-calling orchestration, scope validation, and rate limiting.
+- **`web_application/services/fleet_tools.py`** — GET request execution against the REST API.
+- **`web_application/services/fleet_mcp_server.py`** — Optional stdio MCP server exposing the same tools for local MCP clients.
 
-**Local runtime:** local agent + MCP `fleet-api` pointing to `API_BASE_URL`.  
-**Cloud runtime:** cloud agent + MCP using `PUBLIC_API_BASE_URL`.
+## Database Credentials
 
-## Database Credentials (Render)
+Configure database access via environment variables (or Secret Manager + IAP tunnel in production; see [deploy.md](deploy.md)). Copy `.env.example` to `.env` and set `DB_HOST`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`.
 
-Configure production database access via environment variables. Copy `.env.example` to `.env` and set `DB_HOST`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` (used by the ETL pipeline).
-
-- **Host:** see `DB_HOST` in your `.env`
+- **Host:** see `DB_HOST` in your `.env` (or VM private IP via Direct VPC egress)
 - **Database / User / Password:** see `.env`
 - **Port:** `5432`
 
 ## API Base URL
-https://db-project-spring2026-cartracking-0cax.onrender.com
+https://cartracking-api-ggyctp2uqq-ue.a.run.app
 
 ## Web Application URL
-https://db-project-spring2026-cartracking-hjmt.onrender.com/
+https://cartracking-web-ggyctp2uqq-ue.a.run.app
 
 ## API Documentation
 Interactive Swagger docs available at:
-https://db-project-spring2026-cartracking-0cax.onrender.com/docs
+https://cartracking-api-ggyctp2uqq-ue.a.run.app/docs
 
 ## Base Path
 All endpoints are prefixed with `/api/v1`
@@ -139,7 +159,7 @@ All endpoints are prefixed with `/api/v1`
 - **Framework:** FastAPI
 - **Database:** PostgreSQL 17 + PostGIS
 - **Driver:** psycopg2
-- **Hosting:** Render
+- **Hosting:** Google Cloud Run + Compute Engine (`us-east1`)
 - **Architecture:** Handler/DAO pattern (MVC)
 - **Geometry:** GeoJSON (Point, LineString, Polygon) — SRID 4326
 - **API Docs:** Swagger/OpenAPI (`/docs`)
@@ -150,7 +170,7 @@ All endpoints are prefixed with `/api/v1`
 - **Charts:** Plotly
 - **HTTP Client:** requests
 - **Data:** pandas
-- **AI Assistant:** Cursor SDK + MCP (`cursor-sdk`, `mcp`)
+- **AI Assistant:** Gemini API (`google-genai`) + local MCP (`mcp`)
 - **Env:** python-dotenv
 
 ### ETL
@@ -159,6 +179,6 @@ All endpoints are prefixed with `/api/v1`
 
 ### DevOps
 - **Containerization:** Docker + Docker Compose
-- **Services:** postgres, api, web
-- **Hosting:** Render
+- **Services:** postgres (`e2-micro`), api (Cloud Run), web (Cloud Run)
+- **Hosting:** Google Cloud Platform (`deploy.md`)
 - **Python:** 3.11

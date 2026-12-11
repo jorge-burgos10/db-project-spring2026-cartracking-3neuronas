@@ -18,7 +18,8 @@ En Cloud Shell, clona tu fork (no el repo `upstream`) y fija las variables base:
 git clone https://github.com/jorge-burgos10/db-project-spring2026-cartracking-3neuronas.git
 cd db-project-spring2026-cartracking-3neuronas
 
-export PROJECT_ID="TU_PROJECT_ID"          # cámbialo por tu ID de proyecto GCP
+export PROJECT_ID="project-45ec0f2f-6742-4fdf-a16"
+export BILLING_ACCOUNT_ID="01D618-6D516E-7A8ABF"
 export REGION="us-east1"
 export ZONE="us-east1-b"
 export AR_REPO="cartracking"
@@ -43,11 +44,9 @@ gcloud services enable \
   billingbudgets.googleapis.com
 ```
 
-Obtén tu `BILLING_ACCOUNT_ID` y crea el presupuesto de **$10 USD** con alertas al **50% ($5)** y **100% ($10)**:
+Crea el presupuesto de **$10 USD** con alertas al **50% ($5)** y **100% ($10)** usando tu `BILLING_ACCOUNT_ID`:
 
 ```bash
-export BILLING_ACCOUNT_ID=$(gcloud billing projects describe "$PROJECT_ID" --format="value(billingAccountName)" | cut -d'/' -f2)
-
 gcloud billing budgets create \
   --billing-account="$BILLING_ACCOUNT_ID" \
   --display-name="cartracking-monthly-budget" \
