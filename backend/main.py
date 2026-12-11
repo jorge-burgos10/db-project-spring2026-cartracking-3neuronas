@@ -169,15 +169,20 @@ class UserLogin(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from .config.dbconfig import close_pool
+
     _create_app_user_table()
-    yield
+    try:
+        yield
+    finally:
+        close_pool()
 
 
 def _create_app_user_table():
-    from .config.dbconfig import PG_DB_CONFIG
-    import psycopg2
+    from .config.dbconfig import get_pool
 
-    conn = psycopg2.connect(**PG_DB_CONFIG)
+    pool = get_pool()
+    conn = pool.getconn()
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -193,10 +198,15 @@ def _create_app_user_table():
             )
         conn.commit()
     finally:
-        conn.close()
+        pool.putconn(conn)
 
 
 app = FastAPI(title="Car Tracking API", version="1.0.0", lifespan=lifespan)
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
 
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):

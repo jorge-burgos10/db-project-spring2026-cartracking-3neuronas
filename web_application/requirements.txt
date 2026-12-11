@@ -6,5 +6,5 @@ plotly
 pandas
 bcrypt
 python-dotenv
-cursor-sdk>=0.1.7
+google-genai>=1.0.0
 mcp>=1.0.0

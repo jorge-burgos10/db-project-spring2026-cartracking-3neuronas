@@ -4,10 +4,9 @@ from typing import Optional, Any
 
 import psycopg2
 from psycopg2.extras import DictCursor
-from psycopg2.pool import SimpleConnectionPool
 from pydantic import BaseModel
 
-from ..config.dbconfig import PG_DB_CONFIG, POOL_CONFIG
+from ..config.dbconfig import get_pool
 
 
 class TripCreate(BaseModel):
@@ -30,11 +29,7 @@ class TripUpdate(BaseModel):
 
 class TripDAO:
     def __init__(self):
-        self.pool = SimpleConnectionPool(
-            POOL_CONFIG["minconn"],
-            POOL_CONFIG["maxconn"],
-            **PG_DB_CONFIG,
-        )
+        self.pool = get_pool()
 
     def create_trip(self, data: TripCreate) -> dict:
         conn = self.pool.getconn()

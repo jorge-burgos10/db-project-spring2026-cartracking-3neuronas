@@ -4,18 +4,12 @@ from typing import Any, Optional
 
 import psycopg2
 from psycopg2.extras import DictCursor
-from psycopg2.pool import SimpleConnectionPool
-
-from ..config.dbconfig import PG_DB_CONFIG, POOL_CONFIG
+from ..config.dbconfig import get_pool
 
 
 class StatsDAO:
     def __init__(self):
-        self.pool = SimpleConnectionPool(
-            POOL_CONFIG["minconn"],
-            POOL_CONFIG["maxconn"],
-            **PG_DB_CONFIG,
-        )
+        self.pool = get_pool()
 
     def get_pings_per_day(self, from_ts: Optional[str], to_ts: Optional[str]) -> dict:
         conn = self.pool.getconn()

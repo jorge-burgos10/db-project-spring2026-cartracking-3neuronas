@@ -3,10 +3,9 @@ from __future__ import annotations
 import bcrypt
 import psycopg2
 from psycopg2.extras import DictCursor
-from psycopg2.pool import SimpleConnectionPool
 from pydantic import BaseModel
 
-from ..config.dbconfig import PG_DB_CONFIG, POOL_CONFIG
+from ..config.dbconfig import get_pool
 
 
 class UserCreate(BaseModel):
@@ -22,11 +21,7 @@ class UserLogin(BaseModel):
 
 class UserDAO:
     def __init__(self):
-        self.pool = SimpleConnectionPool(
-            POOL_CONFIG["minconn"],
-            POOL_CONFIG["maxconn"],
-            **PG_DB_CONFIG,
-        )
+        self.pool = get_pool()
 
     def create_user(self, data: UserCreate) -> dict | None:
         conn = self.pool.getconn()

@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import os
-import sys
-from pathlib import Path
+import threading
+import time
+from collections import deque
+from typing import Optional
 
-from config import API_BASE_URL
-from cursor_sdk import Agent, AgentOptions, CloudAgentOptions, CursorAgentError, LocalAgentOptions
-from cursor_sdk import StdioMcpServerConfig
+from google import genai
+from google.genai import types
 
-from services.fleet_tools import api_base_url
+from services.fleet_tools import api_base_url, execute_tool
 
-MODEL = "composer-2.5"
+DEFAULT_MODEL = "gemini-2.5-flash"
+MAX_HISTORY_MESSAGES = 10
 
 SCOPE_REFUSAL = (
     "Solo puedo ayudarte con preguntas sobre el sistema **Car Tracking**: vehículos, "
@@ -29,53 +31,61 @@ FLEET_KEYWORDS = (
     "breadcrumb", "breadcrumbs", "ruta", "rutas",
     "plate", "matricula", "matrícula", "placa", "placas",
     "fleet", "flota", "tracking", "seguimiento", "car-track", "cartrack",
-    "conductor", "flota", "gps", "mapa", "estadística", "estadistica", "stats",
+    "conductor", "gps", "mapa", "estadística", "estadistica", "stats",
+    "cuántos", "cuantos", "hola", "ayuda", "help",
 )
 
-SCOPE_RULES = """
+SYSTEM_PROMPT = """You are a car tracking fleet analyst assistant for the Car Tracking project ONLY.
+
 STRICT SCOPE — you must follow these rules without exception:
 - You ONLY answer questions about this car tracking fleet project: vehicles, trips, location pings, parking areas, road segments, breadcrumbs, and fleet statistics.
 - You MUST refuse any question unrelated to this project (general knowledge, animals, history, coding help, trivia, etc.).
 - When refusing, reply briefly in the user's language. Do NOT answer the off-topic question at all. Suggest 1–2 example fleet questions they can ask instead.
 - Do NOT use external knowledge to answer non-fleet topics, even briefly.
-- For fleet questions, always fetch real data with the available tools before answering."""
+- For fleet questions, always fetch real data using the available tools before answering.
 
-LOCAL_SYSTEM_PROMPT = """You are a car tracking fleet analyst assistant for the Car Tracking project ONLY.
-{scope_rules}
-
-Always fetch real data using the fleet-api MCP tools before answering fleet-related questions. When presenting results:
+When presenting results:
 - Refer to vehicles by plate number when possible
-- Use clear, concise language
+- Use clear, concise language in the user's language
 - Summarize large datasets rather than dumping raw JSON
 - Timestamps should be interpreted as ISO 8601 without timezone (e.g. 2026-03-14T15:30:00)
 - If paginated data is returned (items, limit, offset, count), use the full response to give accurate counts and summaries
 - If a tool returns an error, explain it to the user in plain language
 
-The car tracking REST API base URL is {api_base_url}. The MCP tools call this API directly."""
+The car tracking REST API base URL is {api_base_url}."""
 
-CLOUD_SYSTEM_PROMPT = """You are a car tracking fleet analyst assistant for the Car Tracking project ONLY.
-{scope_rules}
 
-The car tracking REST API base URL is: {api_base_url}
+class RateLimitExceeded(Exception):
+    """Raised when demo rate limits are exceeded."""
 
-Before answering fleet-related questions, fetch real data from the API using shell/curl or web fetch. Available GET endpoints:
-- /vehicles?limit=50
-- /vehicles/{{vehicle_id}}/current-location
-- /vehicles/{{vehicle_id}}/trips?limit=50&offset=0
-- /vehicles/{{vehicle_id}}/pings?limit=100&from_ts=&to_ts=
-- /vehicles/{{vehicle_id}}/breadcrumb?from_ts=&to_ts=
-- /location-pings/latest?bbox=minLon,minLat,maxLon,maxLat
-- /stats/pings-per-day?from_ts=&to_ts=
-- /trips?limit=50&offset=0
-- /parking-areas/map?limit=300&bbox=
 
-When presenting fleet results:
-- Refer to vehicles by plate number when possible
-- Use clear, concise language
-- Summarize large datasets rather than dumping raw JSON
-- Timestamps must be ISO 8601 without timezone (e.g. 2026-03-14T15:30:00)
-- If paginated data is returned (items, limit, offset, count), use the full response for accurate counts
-- If an API call fails, explain the error in plain language"""
+_rate_lock = threading.Lock()
+_minute_window: deque[float] = deque()
+_day_window: deque[float] = deque()
+
+
+def _check_global_rate_limit() -> None:
+    per_min = int(os.getenv("AI_RATE_LIMIT_PER_MIN", "10"))
+    per_day = int(os.getenv("AI_RATE_LIMIT_PER_DAY", "200"))
+    now = time.monotonic()
+
+    with _rate_lock:
+        while _minute_window and now - _minute_window[0] > 60:
+            _minute_window.popleft()
+        while _day_window and now - _day_window[0] > 86400:
+            _day_window.popleft()
+
+        if len(_minute_window) >= per_min:
+            raise RateLimitExceeded(
+                "Demasiadas consultas en el último minuto. Espera unos segundos e intenta de nuevo."
+            )
+        if len(_day_window) >= per_day:
+            raise RateLimitExceeded(
+                "Se alcanzó el límite diario de consultas de la demo pública. Intenta más tarde."
+            )
+
+        _minute_window.append(now)
+        _day_window.append(now)
 
 
 def _is_in_scope(message: str) -> bool:
@@ -83,105 +93,167 @@ def _is_in_scope(message: str) -> bool:
     return any(keyword in text for keyword in FLEET_KEYWORDS)
 
 
-def _uses_internal_api() -> bool:
-    base = os.getenv("API_BASE_URL", API_BASE_URL)
-    return any(token in base for token in ("api:8000", "localhost", "127.0.0.1"))
+def get_vehicles(limit: int = 50) -> str:
+    """Get list of all vehicles with plate numbers, make, model, year and status."""
+    return execute_tool("get_vehicles", {"limit": limit})
 
 
-def _is_local_runtime() -> bool:
-    runtime = os.getenv("CURSOR_AGENT_RUNTIME", "").strip().lower()
-    if runtime == "local":
-        return True
-    if runtime == "cloud":
-        return False
-    return _uses_internal_api()
+def get_vehicle_location(vehicle_id: int) -> str:
+    """Get the current/latest location of a specific vehicle."""
+    return execute_tool("get_vehicle_location", {"vehicle_id": vehicle_id})
 
 
-def _mcp_server_path() -> str:
-    return str(Path(__file__).resolve().parent / "fleet_mcp_server.py")
+def get_vehicle_trips(
+    vehicle_id: int,
+    limit: Optional[int] = None,
+    offset: Optional[int] = None,
+) -> str:
+    """Get trips for a specific vehicle."""
+    payload: dict = {"vehicle_id": vehicle_id}
+    if limit is not None:
+        payload["limit"] = limit
+    if offset is not None:
+        payload["offset"] = offset
+    return execute_tool("get_vehicle_trips", payload)
 
 
-def _build_mcp_servers() -> dict[str, StdioMcpServerConfig]:
-    return {
-        "fleet-api": StdioMcpServerConfig(
-            command=sys.executable,
-            args=[_mcp_server_path()],
-            env={"API_BASE_URL": os.getenv("API_BASE_URL", API_BASE_URL)},
-        )
-    }
+def get_vehicle_pings(
+    vehicle_id: int,
+    from_ts: Optional[str] = None,
+    to_ts: Optional[str] = None,
+    limit: Optional[int] = None,
+) -> str:
+    """Get location pings for a vehicle, optionally filtered by ISO-8601 time range."""
+    payload: dict = {"vehicle_id": vehicle_id}
+    if from_ts:
+        payload["from_ts"] = from_ts
+    if to_ts:
+        payload["to_ts"] = to_ts
+    if limit is not None:
+        payload["limit"] = limit
+    return execute_tool("get_vehicle_pings", payload)
 
 
-def _build_agent_options(api_key: str) -> AgentOptions:
-    mcp_servers = _build_mcp_servers()
-
-    if _is_local_runtime():
-        project_root = str(Path(__file__).resolve().parents[1])
-        return AgentOptions(
-            api_key=api_key,
-            model=MODEL,
-            local=LocalAgentOptions(cwd=project_root),
-            mcp_servers=mcp_servers,
-            name="Car Tracking Fleet Analyst",
-        )
-
-    public_url = os.getenv("PUBLIC_API_BASE_URL", api_base_url())
-    return AgentOptions(
-        api_key=api_key,
-        model=MODEL,
-        cloud=CloudAgentOptions(),
-        mcp_servers={
-            "fleet-api": StdioMcpServerConfig(
-                command=sys.executable,
-                args=[_mcp_server_path()],
-                env={"API_BASE_URL": public_url},
-            )
-        },
-        name="Car Tracking Fleet Analyst",
+def get_breadcrumb(vehicle_id: int, from_ts: str, to_ts: str) -> str:
+    """Get the full route of a vehicle between two ISO-8601 timestamps."""
+    return execute_tool(
+        "get_breadcrumb",
+        {"vehicle_id": vehicle_id, "from_ts": from_ts, "to_ts": to_ts},
     )
 
 
-def _system_prompt() -> str:
-    template = LOCAL_SYSTEM_PROMPT if _is_local_runtime() else CLOUD_SYSTEM_PROMPT
-    return template.format(api_base_url=api_base_url(), scope_rules=SCOPE_RULES)
+def get_latest_pings(bbox: Optional[str] = None) -> str:
+    """Get the most recent location ping for every active vehicle. Optional bbox: minLon,minLat,maxLon,maxLat."""
+    payload = {}
+    if bbox:
+        payload["bbox"] = bbox
+    return execute_tool("get_latest_pings", payload)
 
 
-def _build_user_prompt(user_message: str, system: str, agent_id: str | None) -> str:
-    scope_note = (
-        "Reminder: only answer if this question is about the car tracking fleet project; "
-        "otherwise refuse without answering the off-topic question."
+def get_pings_per_day(from_ts: Optional[str] = None, to_ts: Optional[str] = None) -> str:
+    """Get a count of location pings grouped by day, optionally filtered by ISO-8601 timestamps."""
+    payload = {}
+    if from_ts:
+        payload["from_ts"] = from_ts
+    if to_ts:
+        payload["to_ts"] = to_ts
+    return execute_tool("get_pings_per_day", payload)
+
+
+def get_trips(limit: Optional[int] = None, offset: Optional[int] = None) -> str:
+    """Get trips across all vehicles."""
+    payload = {}
+    if limit is not None:
+        payload["limit"] = limit
+    if offset is not None:
+        payload["offset"] = offset
+    return execute_tool("get_trips", payload)
+
+
+def get_parking_areas(limit: Optional[int] = None, bbox: Optional[str] = None) -> str:
+    """Get parking areas with name, capacity and geometry. Optional bbox: minLon,minLat,maxLon,maxLat."""
+    payload = {}
+    if limit is not None:
+        payload["limit"] = limit
+    if bbox:
+        payload["bbox"] = bbox
+    return execute_tool("get_parking_areas", payload)
+
+
+FLEET_TOOLS = [
+    get_vehicles,
+    get_vehicle_location,
+    get_vehicle_trips,
+    get_vehicle_pings,
+    get_breadcrumb,
+    get_latest_pings,
+    get_pings_per_day,
+    get_trips,
+    get_parking_areas,
+]
+
+
+def _build_contents(
+    user_message: str,
+    history: list[dict[str, str]] | None,
+) -> list[types.Content]:
+    contents: list[types.Content] = []
+    if history:
+        for msg in history[-MAX_HISTORY_MESSAGES:]:
+            role = "model" if msg.get("role") == "assistant" else "user"
+            text = (msg.get("content") or "").strip()
+            if text:
+                contents.append(
+                    types.Content(
+                        role=role,
+                        parts=[types.Part.from_text(text=text)],
+                    )
+                )
+    contents.append(
+        types.Content(
+            role="user",
+            parts=[types.Part.from_text(text=user_message)],
+        )
     )
-    if agent_id:
-        return f"{scope_note}\n\nUser question: {user_message}"
-    return f"{system}\n\nUser question: {user_message}"
+    return contents
 
 
-def run_assistant(user_message: str, agent_id: str | None = None) -> tuple[str, str]:
-    api_key = os.getenv("CURSOR_API_KEY", "").strip()
+def run_assistant(
+    user_message: str,
+    history: list[dict[str, str]] | None = None,
+) -> str:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
-        raise ValueError("CURSOR_API_KEY environment variable is not set")
+        raise ValueError("GEMINI_API_KEY environment variable is not set")
+
+    max_chars = int(os.getenv("AI_MAX_INPUT_CHARS", "500"))
+    if len(user_message) > max_chars:
+        raise RateLimitExceeded(
+            f"Tu mensaje supera el límite de {max_chars} caracteres de la demo."
+        )
 
     if not _is_in_scope(user_message):
-        return SCOPE_REFUSAL, agent_id
+        return SCOPE_REFUSAL
 
-    options = _build_agent_options(api_key)
-    system = _system_prompt()
+    _check_global_rate_limit()
 
-    try:
-        if agent_id:
-            agent_ctx = Agent.resume(agent_id, options)
-        else:
-            agent_ctx = Agent.create(options)
+    model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    client = genai.Client(api_key=api_key)
 
-        prompt = _build_user_prompt(user_message, system, agent_id)
+    config = types.GenerateContentConfig(
+        system_instruction=SYSTEM_PROMPT.format(api_base_url=api_base_url()),
+        tools=FLEET_TOOLS,
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(
+            maximum_remote_calls=5
+        ),
+        max_output_tokens=1024,
+        temperature=0.2,
+    )
 
-        with agent_ctx as agent:
-            run = agent.send(prompt)
-            result = run.wait()
-            if result.status == "error":
-                raise RuntimeError(f"Agent run failed (run id: {result.id})")
-            text = run.text().strip()
-            if not text:
-                text = "I couldn't generate a response."
-            return text, agent.agent_id
-    except CursorAgentError as exc:
-        raise RuntimeError(f"Cursor agent error: {exc.message}") from exc
+    response = client.models.generate_content(
+        model=model,
+        contents=_build_contents(user_message, history),
+        config=config,
+    )
+    text = (response.text or "").strip()
+    return text or "No pude generar una respuesta para esa consulta."

@@ -4,10 +4,9 @@ from typing import Optional, Any
 
 import psycopg2
 from psycopg2.extras import DictCursor
-from psycopg2.pool import SimpleConnectionPool
 from pydantic import BaseModel
 
-from ..config.dbconfig import PG_DB_CONFIG, POOL_CONFIG
+from ..config.dbconfig import get_pool
 
 
 class VehicleCreate(BaseModel):
@@ -37,11 +36,7 @@ def _normalize_text(value: Optional[str]) -> Optional[str]:
 
 class VehicleDAO:
     def __init__(self):
-        self.pool = SimpleConnectionPool(
-            POOL_CONFIG["minconn"],
-            POOL_CONFIG["maxconn"],
-            **PG_DB_CONFIG,
-        )
+        self.pool = get_pool()
 
     def get_breadcrumb(self, vehicle_id: int, from_ts: str, to_ts: str) -> dict | None:
         conn = self.pool.getconn()
