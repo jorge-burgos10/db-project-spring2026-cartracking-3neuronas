@@ -47,6 +47,7 @@ services:
     environment:
       API_BASE_URL: ${API_BASE_URL}
       PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL}
+      DEMO_LOGIN_ENABLED: ${DEMO_LOGIN_ENABLED:-false}
       AI_ASSISTANT_ENABLED: ${AI_ASSISTANT_ENABLED:-true}
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}

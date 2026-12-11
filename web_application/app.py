@@ -10,6 +10,12 @@ def _login_view():
     st.markdown("#### Please log in to access the application.")
     st.divider()
 
+    if auth.is_demo_login_enabled():
+        if st.button("Enter Live Demo (1-click)", type="primary", use_container_width=True):
+            auth.login_demo()
+            st.rerun()
+        st.caption("Or sign in / create an account below:")
+
     with st.form("login_form"):
         username = st.text_input("Username")
         password = st.text_input("Password", type="password")
