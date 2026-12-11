@@ -34,6 +34,13 @@ class APIClient:
             st.error("Invalid JSON response from API")
             return None
 
+    def _guard_demo_write(self) -> bool:
+        user = st.session_state.get("user")
+        if isinstance(user, dict) and user.get("is_demo"):
+            st.info("Demo mode is read-only. Create an account in Signup to test create, update, and delete actions.")
+            return True
+        return False
+
     def signup(self, username: str, email: str, password: str) -> Optional[dict]:
         try:
             r = requests.post(
@@ -70,6 +77,8 @@ class APIClient:
             return None
 
     def create_parking_area(self, name: str, capacity, geom: dict) -> Optional[dict]:
+        if self._guard_demo_write():
+            return None
         body = {
             "name": name,
             "geom": geom,
@@ -88,6 +97,8 @@ class APIClient:
             return None
 
     def update_parking_area(self, parking_area_id: int, data: dict) -> Optional[dict]:
+        if self._guard_demo_write():
+            return None
         try:
             r = requests.put(
                 self._url(f"/parking-areas/{parking_area_id}"),
@@ -100,6 +111,8 @@ class APIClient:
             return None
 
     def delete_parking_area(self, parking_area_id: int) -> Optional[dict]:
+        if self._guard_demo_write():
+            return None
         try:
             r = requests.delete(
                 self._url(f"/parking-areas/{parking_area_id}"),
@@ -122,6 +135,8 @@ class APIClient:
             return None
 
     def create_road_segment(self, name: str, speed_limit_kph, is_oneway: bool, direction: str, geom: dict) -> Optional[dict]:
+        if self._guard_demo_write():
+            return None
         body = {
             "name": name,
             "geom": geom,
@@ -142,6 +157,8 @@ class APIClient:
             return None
 
     def update_road_segment_data(self, road_id: int, data: dict) -> Optional[dict]:
+        if self._guard_demo_write():
+            return None
         try:
             r = requests.put(
                 self._url(f"/road-segments/{road_id}"),
@@ -154,6 +171,8 @@ class APIClient:
             return None
 
     def delete_road_segment(self, road_id: int) -> Optional[dict]:
+        if self._guard_demo_write():
+            return None
         try:
             r = requests.delete(
                 self._url(f"/road-segments/{road_id}"),
@@ -176,6 +195,8 @@ class APIClient:
             return None
 
     def create_location_ping(self, vehicle_id: int, ts: str, geom: dict, speed_kph=None, heading_deg=None) -> Optional[dict]:
+        if self._guard_demo_write():
+            return None
         body = {
             "vehicle_id": vehicle_id,
             "ts": ts,
@@ -197,6 +218,8 @@ class APIClient:
             return None
 
     def update_location_ping(self, ping_id: int, data: dict) -> Optional[dict]:
+        if self._guard_demo_write():
+            return None
         try:
             r = requests.put(
                 self._url(f"/location-pings/{ping_id}"),
@@ -209,6 +232,8 @@ class APIClient:
             return None
 
     def delete_location_ping(self, ping_id: int) -> Optional[dict]:
+        if self._guard_demo_write():
+            return None
         try:
             r = requests.delete(
                 self._url(f"/location-pings/{ping_id}"),

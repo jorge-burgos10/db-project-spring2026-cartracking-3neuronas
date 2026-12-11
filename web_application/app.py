@@ -43,6 +43,8 @@ def _app_shell():
 
     with st.sidebar:
         st.markdown(f"**{user.get('username', '')}**")
+        if user.get("is_demo"):
+            st.caption("Demo mode (read-only)")
         if st.button("Logout", use_container_width=True):
             auth.logout()
             st.rerun()
