@@ -78,15 +78,62 @@ class RateLimitExceeded(Exception):
 _rate_lock = threading.Lock()
 _minute_window: deque[float] = deque()
 _day_window: deque[float] = deque()
+_client_windows: dict[str, deque[float]] = {}
+_client_last_ts: dict[str, float] = {}
 
 
 def _looks_spanish(message: str) -> bool:
     return bool(_SPANISH_HINT_RE.search(message))
 
 
-def _check_global_rate_limit() -> None:
+def _client_limits() -> tuple[int, int, int]:
+    max_reqs = int(os.getenv("AI_USER_MAX_REQUESTS", os.getenv("AI_MAX_MESSAGES_PER_SESSION", "15")))
+    window_s = int(os.getenv("AI_USER_WINDOW_SECONDS", "7200"))
+    cooldown_s = int(os.getenv("AI_COOLDOWN_SECONDS", "5"))
+    return max_reqs, window_s, cooldown_s
+
+
+def _prune_client_windows(now: float, window_s: int) -> None:
+    stale_clients = []
+    for cid, q in _client_windows.items():
+        while q and now - q[0] > window_s:
+            q.popleft()
+        if not q:
+            stale_clients.append(cid)
+    for cid in stale_clients:
+        _client_windows.pop(cid, None)
+        _client_last_ts.pop(cid, None)
+
+
+def get_client_quota_status(client_id: str) -> tuple[int, int, int]:
+    """Return (remaining_requests, max_requests, retry_after_seconds) for client_id."""
+    max_reqs, window_s, _ = _client_limits()
+    now = time.monotonic()
+    with _rate_lock:
+        _prune_client_windows(now, window_s)
+        q = _client_windows.get(client_id)
+        if not q:
+            return max_reqs, max_reqs, 0
+        remaining = max(0, max_reqs - len(q))
+        retry_after = max(0, int(window_s - (now - q[0])) + 1) if remaining == 0 else 0
+        return remaining, max_reqs, retry_after
+
+
+def _format_wait_time(seconds: int, spanish: bool) -> str:
+    minutes = max(1, (seconds + 59) // 60)
+    if minutes >= 60:
+        hours = minutes // 60
+        rem_mins = minutes % 60
+        if spanish:
+            return f"{hours}h {rem_mins}m" if rem_mins else f"{hours}h"
+        return f"{hours}h {rem_mins}m" if rem_mins else f"{hours}h"
+    return f"{minutes} min"
+
+
+def _check_and_record_rate_limits(client_id: str, spanish: bool) -> None:
     per_min = int(os.getenv("AI_RATE_LIMIT_PER_MIN", "10"))
     per_day = int(os.getenv("AI_RATE_LIMIT_PER_DAY", "200"))
+    max_reqs, window_s, cooldown_s = _client_limits()
     now = time.monotonic()
 
     with _rate_lock:
@@ -95,15 +142,47 @@ def _check_global_rate_limit() -> None:
         while _day_window and now - _day_window[0] > 86400:
             _day_window.popleft()
 
-        if len(_minute_window) >= per_min:
-            raise RateLimitExceeded(
-                "Too many queries in the last minute. Please wait a few seconds and try again."
-            )
-        if len(_day_window) >= per_day:
-            raise RateLimitExceeded(
-                "Daily query limit reached for the public demo. Please try again later."
-            )
+        _prune_client_windows(now, window_s)
+        q = _client_windows.setdefault(client_id, deque())
 
+        last_ts = _client_last_ts.get(client_id, 0.0)
+        if cooldown_s > 0 and now - last_ts < cooldown_s:
+            wait_s = max(1, int(cooldown_s - (now - last_ts)) + 1)
+            msg = (
+                f"Espera {wait_s}s antes de enviar otra consulta."
+                if spanish
+                else f"Please wait {wait_s}s before sending another query."
+            )
+            raise RateLimitExceeded(msg)
+
+        if len(q) >= max_reqs:
+            wait_s = max(1, int(window_s - (now - q[0])) + 1)
+            wait_label = _format_wait_time(wait_s, spanish)
+            msg = (
+                f"Alcanzaste el límite de {max_reqs} consultas. Podrás volver a consultar en {wait_label}."
+                if spanish
+                else f"You reached the {max_reqs}-query demo limit. Please try again in {wait_label}."
+            )
+            raise RateLimitExceeded(msg)
+
+        if len(_minute_window) >= per_min:
+            msg = (
+                "Demasiadas consultas en el último minuto. Espera unos segundos e intenta de nuevo."
+                if spanish
+                else "Too many queries in the last minute. Please wait a few seconds and try again."
+            )
+            raise RateLimitExceeded(msg)
+
+        if len(_day_window) >= per_day:
+            msg = (
+                "Se alcanzó el límite diario de la demo pública. Intenta más tarde."
+                if spanish
+                else "Daily query limit reached for the public demo. Please try again later."
+            )
+            raise RateLimitExceeded(msg)
+
+        q.append(now)
+        _client_last_ts[client_id] = now
         _minute_window.append(now)
         _day_window.append(now)
 
@@ -241,21 +320,26 @@ def _build_contents(
 def run_assistant(
     user_message: str,
     history: list[dict[str, str]] | None = None,
+    client_id: str = "anonymous",
 ) -> str:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise ValueError("GEMINI_API_KEY environment variable is not set")
 
+    spanish = _looks_spanish(user_message)
     max_chars = int(os.getenv("AI_MAX_INPUT_CHARS", "500"))
     if len(user_message) > max_chars:
-        raise RateLimitExceeded(
-            f"Your message exceeds the {max_chars}-character demo limit."
+        msg = (
+            f"Tu mensaje supera el límite de {max_chars} caracteres de la demo."
+            if spanish
+            else f"Your message exceeds the {max_chars}-character demo limit."
         )
+        raise RateLimitExceeded(msg)
 
     if not _is_in_scope(user_message):
-        return SCOPE_REFUSAL_ES if _looks_spanish(user_message) else SCOPE_REFUSAL_EN
+        return SCOPE_REFUSAL_ES if spanish else SCOPE_REFUSAL_EN
 
-    _check_global_rate_limit()
+    _check_and_record_rate_limits(client_id, spanish)
 
     model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
     client = genai.Client(api_key=api_key)

@@ -311,7 +311,7 @@ gcloud run deploy cartracking-web \
   --cpu=1 \
   --timeout=3600 \
   --session-affinity \
-  --set-env-vars="API_BASE_URL=${API_URL}/api/v1,DEMO_LOGIN_ENABLED=true,AI_ASSISTANT_ENABLED=true,GEMINI_MODEL=gemini-3.5-flash-lite,AI_RATE_LIMIT_PER_MIN=10,AI_RATE_LIMIT_PER_DAY=200,AI_MAX_MESSAGES_PER_SESSION=15,AI_COOLDOWN_SECONDS=5" \
+  --set-env-vars="API_BASE_URL=${API_URL}/api/v1,DEMO_LOGIN_ENABLED=true,AI_ASSISTANT_ENABLED=true,GEMINI_MODEL=gemini-3.5-flash-lite,AI_RATE_LIMIT_PER_MIN=10,AI_RATE_LIMIT_PER_DAY=200,AI_USER_MAX_REQUESTS=15,AI_USER_WINDOW_SECONDS=7200,AI_COOLDOWN_SECONDS=5" \
   --set-secrets="GEMINI_API_KEY=gemini-api-key:latest"
 
 export WEB_URL=$(gcloud run services describe cartracking-web --region="$REGION" --format="value(status.url)")

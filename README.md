@@ -47,7 +47,7 @@ In-app chat (**AI Assistant** page) that answers fleet questions using live API 
 ### Features
 - Natural-language queries about vehicles, trips, pings, parking areas, road segments, and statistics.
 - Answers only Car Tracking project topics; refuses out-of-scope questions before calling the model.
-- Protected with per-session message/cooldown limits and per-container minute/day rate limits for the public demo.
+- Protected with server-side per-IP 2-hour cooldown limits (`15` queries / 2h) and per-container minute/day rate limits for the public demo.
 
 ### Configuration (`.env`)
 | Variable | Description |
@@ -59,7 +59,8 @@ In-app chat (**AI Assistant** page) that answers fleet questions using live API 
 | `PUBLIC_API_BASE_URL` | Optional public API URL override for tools |
 | `AI_RATE_LIMIT_PER_MIN` | Max global requests/min per container (default `10`) |
 | `AI_RATE_LIMIT_PER_DAY` | Max global requests/day per container (default `200`) |
-| `AI_MAX_MESSAGES_PER_SESSION` | Max user turns per session (default `15`) |
+| `AI_USER_MAX_REQUESTS` | Max requests per client IP per window (default `15`) |
+| `AI_USER_WINDOW_SECONDS` | Per-IP rate limit window in seconds (default `7200` = 2h) |
 
 In Docker Compose, the `web` service receives `GEMINI_API_KEY`, `GEMINI_MODEL`, and `AI_ASSISTANT_ENABLED` from `.env`.
 
