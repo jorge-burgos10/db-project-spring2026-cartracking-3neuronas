@@ -4,7 +4,7 @@ Guía paso a paso para desplegar **Car Tracking System** en Google Cloud (`us-ea
 - **PostGIS (`postgis/postgis:17-3.5`)**: en Docker dentro de una VM `e2-micro` Always Free (`us-east1-b`), **sin IPv4 pública** tras la instalación inicial (**Variante B** = $0/mes en IP y $0 en Cloud NAT).
 - **FastAPI + Streamlit**: en **Cloud Run** (`min-instances=0`, `max-instances=2`), conectados a PostGIS por red privada mediante **Direct VPC egress** (`private-ranges-only`).
 - **Seguridad**: Postgres nunca se expone a internet; SSH y túnel ETL van únicamente por **IAP** (`--tunnel-through-iap`); credenciales en **Secret Manager** con cuentas de servicio de mínimo privilegio.
-- **Asistente IA**: Gemini (`gemini-2.5-flash`) con function calling sobre la API REST, protegido con rate limit por sesión y por minuto/día para mantener el gasto dentro del crédito.
+- **Asistente IA**: Gemini (`gemini-3.5-flash-lite`) con function calling sobre la API REST, protegido con rate limit por sesión y por minuto/día para mantener el gasto dentro del crédito.
 
 > **Dónde correr estos comandos:** la forma más rápida en Windows es abrir **[Google Cloud Shell](https://shell.cloud.google.com/)** (ya trae `gcloud`, `docker`, `git` y `python3` listos en bash). Si prefieres usar tu PC, instala `gcloud` CLI y Docker primero y adapta las variables de bash a PowerShell.
 
@@ -311,7 +311,7 @@ gcloud run deploy cartracking-web \
   --cpu=1 \
   --timeout=3600 \
   --session-affinity \
-  --set-env-vars="API_BASE_URL=${API_URL}/api/v1,AI_ASSISTANT_ENABLED=true,GEMINI_MODEL=gemini-2.5-flash,AI_RATE_LIMIT_PER_MIN=10,AI_RATE_LIMIT_PER_DAY=200,AI_MAX_MESSAGES_PER_SESSION=15,AI_COOLDOWN_SECONDS=5" \
+  --set-env-vars="API_BASE_URL=${API_URL}/api/v1,AI_ASSISTANT_ENABLED=true,GEMINI_MODEL=gemini-3.5-flash-lite,AI_RATE_LIMIT_PER_MIN=10,AI_RATE_LIMIT_PER_DAY=200,AI_MAX_MESSAGES_PER_SESSION=15,AI_COOLDOWN_SECONDS=5" \
   --set-secrets="GEMINI_API_KEY=gemini-api-key:latest"
 
 export WEB_URL=$(gcloud run services describe cartracking-web --region="$REGION" --format="value(status.url)")

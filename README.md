@@ -27,7 +27,7 @@
 flowchart LR
     User["User Browser"] -->|HTTPS / WebSockets| Web["Cloud Run: cartracking-web (Streamlit, min=0, max=2)"]
     Web -->|HTTPS REST| Api["Cloud Run: cartracking-api (FastAPI, min=0, max=2)"]
-    Web -->|Tool Calling + Rate Limit| Gemini["Gemini API (gemini-2.5-flash)"]
+    Web -->|Tool Calling + Rate Limit| Gemini["Gemini API (gemini-3.5-flash-lite)"]
     Api -->|Direct VPC Egress 10.10.0.0/24| VM["GCE e2-micro Always Free: PostGIS 17-3.5 (No Public IP)"]
     SM["Secret Manager (db-password, gemini-api-key)"] -.->|Least-Privilege IAM| Api
     SM -.->|Least-Privilege IAM| Web
@@ -54,7 +54,7 @@ In-app chat (**AI Assistant** page) that answers fleet questions using live API 
 |----------|-------------|
 | `AI_ASSISTANT_ENABLED` | `true` (default) or `false` to disable the assistant |
 | `GEMINI_API_KEY` | Gemini API key (required when enabled) |
-| `GEMINI_MODEL` | Model name (default `gemini-2.5-flash`) |
+| `GEMINI_MODEL` | Model name (default `gemini-3.5-flash-lite`) |
 | `API_BASE_URL` | Internal or Cloud Run API URL |
 | `PUBLIC_API_BASE_URL` | Optional public API URL override for tools |
 | `AI_RATE_LIMIT_PER_MIN` | Max global requests/min per container (default `10`) |

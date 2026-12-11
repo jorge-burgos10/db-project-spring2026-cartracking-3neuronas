@@ -11,7 +11,7 @@ from google.genai import types
 
 from services.fleet_tools import api_base_url, execute_tool
 
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 MAX_HISTORY_MESSAGES = 10
 
 SCOPE_REFUSAL = (
