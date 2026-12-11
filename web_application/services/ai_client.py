@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -14,25 +15,39 @@ from services.fleet_tools import api_base_url, execute_tool
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 MAX_HISTORY_MESSAGES = 10
 
-SCOPE_REFUSAL = (
+SCOPE_REFUSAL_EN = (
+    "I can only help with questions about the **Car Tracking** system: vehicles, "
+    "trips, location pings, parking areas, road segments, and fleet statistics.\n\n"
+    "Examples: \"How many vehicles are there?\", \"Where is vehicle 3?\", "
+    "\"Show me the latest pings.\""
+)
+
+SCOPE_REFUSAL_ES = (
     "Solo puedo ayudarte con preguntas sobre el sistema **Car Tracking**: vehículos, "
     "viajes, pings de ubicación, zonas de estacionamiento, tramos de carretera y "
     "estadísticas de la flota.\n\n"
     "Ejemplos: «¿cuántos vehículos hay?», «¿dónde está el vehículo 3?», "
-    "«muéstrame los viajes de hoy»."
+    "«muéstrame los últimos pings»."
 )
 
 FLEET_KEYWORDS = (
     "vehicle", "vehículo", "vehiculo", "vehículos", "vehiculos", "vehic",
+    "car", "cars", "auto", "autos", "carro", "carros",
     "trip", "viaje", "viajes", "trips",
     "ping", "pings", "location", "ubicación", "ubicacion", "ubicaciones",
-    "parking", "estacionamiento", "estacionamientos",
+    "parking", "estacionamiento", "estacionamientos", "parqueo",
     "road", "carretera", "segment", "segmento", "tramo", "tramos", "road segment",
-    "breadcrumb", "breadcrumbs", "ruta", "rutas",
+    "breadcrumb", "breadcrumbs", "route", "routes", "ruta", "rutas",
     "plate", "matricula", "matrícula", "placa", "placas",
     "fleet", "flota", "tracking", "seguimiento", "car-track", "cartrack",
-    "conductor", "gps", "mapa", "estadística", "estadistica", "stats",
-    "cuántos", "cuantos", "hola", "ayuda", "help",
+    "driver", "conductor", "gps", "map", "mapa",
+    "speed", "velocidad", "statistics", "estadística", "estadistica", "stats",
+    "how many", "cuántos", "cuantos", "hello", "hi", "hola", "ayuda", "help",
+)
+
+_SPANISH_HINT_RE = re.compile(
+    r"[áéíóúñ¿¡]|\b(hola|qué|que|cuál|cual|cuántos|cuantos|cómo|como|dónde|donde|muéstrame|muestrame|dime|vehículo|vehiculos|viajes|flota|para|sobre|los|las|una|unos|unas|por favor|ayuda)\b",
+    re.IGNORECASE,
 )
 
 SYSTEM_PROMPT = """You are a car tracking fleet analyst assistant for the Car Tracking project ONLY.
@@ -44,13 +59,14 @@ STRICT SCOPE — you must follow these rules without exception:
 - Do NOT use external knowledge to answer non-fleet topics, even briefly.
 - For fleet questions, always fetch real data using the available tools before answering.
 
-When presenting results:
-- Refer to vehicles by plate number when possible
-- Use clear, concise language in the user's language
-- Summarize large datasets rather than dumping raw JSON
-- Timestamps should be interpreted as ISO 8601 without timezone (e.g. 2026-03-14T15:30:00)
-- If paginated data is returned (items, limit, offset, count), use the full response to give accurate counts and summaries
-- If a tool returns an error, explain it to the user in plain language
+Language & formatting rules:
+- Always reply in the same language the user wrote in (English by default, or Spanish if the user asks in Spanish).
+- Refer to vehicles by plate number when possible.
+- Use clear, concise language.
+- Summarize large datasets rather than dumping raw JSON.
+- Timestamps should be interpreted as ISO 8601 without timezone (e.g. 2026-03-14T15:30:00).
+- If paginated data is returned (items, limit, offset, count), use the full response to give accurate counts and summaries.
+- If a tool returns an error, explain it to the user in plain language.
 
 The car tracking REST API base URL is {api_base_url}."""
 
@@ -62,6 +78,10 @@ class RateLimitExceeded(Exception):
 _rate_lock = threading.Lock()
 _minute_window: deque[float] = deque()
 _day_window: deque[float] = deque()
+
+
+def _looks_spanish(message: str) -> bool:
+    return bool(_SPANISH_HINT_RE.search(message))
 
 
 def _check_global_rate_limit() -> None:
@@ -77,11 +97,11 @@ def _check_global_rate_limit() -> None:
 
         if len(_minute_window) >= per_min:
             raise RateLimitExceeded(
-                "Demasiadas consultas en el último minuto. Espera unos segundos e intenta de nuevo."
+                "Too many queries in the last minute. Please wait a few seconds and try again."
             )
         if len(_day_window) >= per_day:
             raise RateLimitExceeded(
-                "Se alcanzó el límite diario de consultas de la demo pública. Intenta más tarde."
+                "Daily query limit reached for the public demo. Please try again later."
             )
 
         _minute_window.append(now)
@@ -229,11 +249,11 @@ def run_assistant(
     max_chars = int(os.getenv("AI_MAX_INPUT_CHARS", "500"))
     if len(user_message) > max_chars:
         raise RateLimitExceeded(
-            f"Tu mensaje supera el límite de {max_chars} caracteres de la demo."
+            f"Your message exceeds the {max_chars}-character demo limit."
         )
 
     if not _is_in_scope(user_message):
-        return SCOPE_REFUSAL
+        return SCOPE_REFUSAL_ES if _looks_spanish(user_message) else SCOPE_REFUSAL_EN
 
     _check_global_rate_limit()
 
@@ -256,4 +276,4 @@ def run_assistant(
         config=config,
     )
     text = (response.text or "").strip()
-    return text or "No pude generar una respuesta para esa consulta."
+    return text or "I couldn't generate a response for that query."

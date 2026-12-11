@@ -9,11 +9,11 @@ require_auth()
 
 st.title("AI Assistant")
 st.caption(
-    "Asistente de flota con Gemini y tool calling sobre la API REST: vehículos, viajes, pings, estacionamientos y estadísticas."
+    "Fleet assistant powered by Gemini tool calling over the REST API: vehicles, trips, pings, parking areas, road segments, and statistics. Supports English and Spanish."
 )
 
 if os.getenv("AI_ASSISTANT_ENABLED", "true").strip().lower() not in {"1", "true", "yes"}:
-    st.info("El asistente de IA está deshabilitado en este entorno.")
+    st.info("The AI Assistant is disabled in this environment.")
     st.stop()
 
 from services.ai_client import RateLimitExceeded, run_assistant
@@ -34,7 +34,7 @@ if "ai_last_request_ts" not in st.session_state:
 
 with st.sidebar:
     remaining = max(0, max_messages_per_session - st.session_state["ai_user_turns"])
-    st.caption(f"Consultas restantes en esta sesión: **{remaining}/{max_messages_per_session}**")
+    st.caption(f"Remaining queries in this session: **{remaining}/{max_messages_per_session}**")
     if st.button("Clear conversation"):
         st.session_state["messages"] = []
         st.rerun()
@@ -43,26 +43,26 @@ for message in st.session_state["messages"]:
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
 
-if prompt := st.chat_input("Pregunta sobre la flota..."):
+if prompt := st.chat_input("Ask about the fleet (English or Spanish)..."):
     now = time.monotonic()
     elapsed = now - st.session_state["ai_last_request_ts"]
 
     if st.session_state["ai_user_turns"] >= max_messages_per_session:
         st.warning(
-            f"Alcanzaste el límite de {max_messages_per_session} consultas por sesión de la demo."
+            f"You reached the limit of {max_messages_per_session} queries per demo session."
         )
         st.stop()
 
     if elapsed < cooldown_seconds:
         wait_s = max(1, int(cooldown_seconds - elapsed) + 1)
-        st.warning(f"Espera {wait_s} s antes de enviar otra consulta.")
+        st.warning(f"Please wait {wait_s}s before sending another query.")
         st.stop()
 
     prior_history = list(st.session_state["messages"])
     st.session_state["messages"].append({"role": "user", "content": prompt})
 
     try:
-        with st.spinner("Consultando datos de la flota..."):
+        with st.spinner("Querying fleet data..."):
             response_text = run_assistant(prompt, prior_history)
         st.session_state["ai_last_request_ts"] = time.monotonic()
         st.session_state["ai_user_turns"] += 1
